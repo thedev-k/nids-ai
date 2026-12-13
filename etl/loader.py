@@ -154,3 +154,50 @@ def load_records_idempotently(
     new_rows = conn.total_changes - initial_changes
 
     return new_rows
+
+
+def export_flows_to_csv(
+    db_path: str = "data/nids_full.db",
+    csv_path: str = "data/nids_flows.csv",
+) -> int:
+    """
+    Exports the deduplicated network_flows table from SQLite to CSV idempotently
+    (mode='w', index=False) and returns the exact row count written.
+    """
+    db_file = Path(db_path)
+    csv_file = Path(csv_path)
+
+    if not db_file.exists():
+        raise FileNotFoundError(f"SQLite database not found: {db_file}")
+
+    conn = sqlite3.connect(str(db_file))
+    try:
+        df = pd.read_sql_query("SELECT * FROM network_flows;", conn)
+    finally:
+        conn.close()
+
+    if "flow_id" in df.columns:
+        df = df.drop_duplicates(subset=["flow_id"], keep="first")
+
+    csv_file.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(csv_file, index=False, mode="w")
+    return int(len(df))
+
+
+def load_flows_from_csv(csv_path: str = "data/nids_flows.csv") -> pd.DataFrame:
+    """
+    Loads exported network flows from CSV, prints DataFrame shape,
+    and verifies zero duplicate flow_id entries.
+    """
+    df = pd.read_csv(csv_path)
+    print(f"Loaded CSV '{csv_path}' with shape: {df.shape}")
+
+    if "flow_id" not in df.columns:
+        raise ValueError("Missing required 'flow_id' column in CSV.")
+
+    dup_count = int(df["flow_id"].duplicated().sum())
+    if dup_count > 0:
+        raise ValueError(f"Found {dup_count} duplicate flow_id entries in {csv_path}")
+
+    print(f"Verified 0 duplicate flow_id entries across {len(df):,} rows.")
+    return df

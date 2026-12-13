@@ -1,6 +1,6 @@
 import math
 from typing import Optional, Any, Dict
-from pydantic import BaseModel, Field, field_validator, ConfigDict
+from pydantic import BaseModel, Field, ValidationError, field_validator, ConfigDict
 
 
 class NetworkFlow(BaseModel):
@@ -36,30 +36,28 @@ class NetworkFlow(BaseModel):
 
     @field_validator("destination_port", mode="before")
     @classmethod
-    def clamp_destination_port(cls, v: Any) -> int:
+    def coerce_destination_port(cls, v: Any) -> int:
         try:
-            port = int(float(v))
-            return max(0, min(65535, port))
+            return int(float(v))
         except (ValueError, TypeError):
             return 0
 
     @field_validator("flow_duration", "total_fwd_packets", "total_backward_packets", mode="before")
     @classmethod
-    def ensure_non_negative_int(cls, v: Any) -> int:
+    def coerce_int_field(cls, v: Any) -> int:
         try:
-            val = int(float(v))
-            return max(0, val)
+            return int(float(v))
         except (ValueError, TypeError):
             return 0
 
     @field_validator("packet_length_mean", mode="before")
     @classmethod
-    def ensure_non_negative_float(cls, v: Any) -> float:
+    def coerce_float_field(cls, v: Any) -> float:
         try:
             val = float(v)
             if math.isnan(val) or math.isinf(val):
                 return 0.0
-            return max(0.0, val)
+            return val
         except (ValueError, TypeError):
             return 0.0
 
@@ -78,3 +76,60 @@ def validate_records(records: list[Dict[str, Any]]) -> tuple[list[Dict[str, Any]
         except Exception:
             invalid_count += 1
     return valid, invalid_count
+
+
+def demo_rejected_record() -> dict:
+    """
+    Demonstrates live Pydantic schema validation failure using a deliberately
+    malformed network flow record without raising an unhandled exception.
+    """
+    malformed_record = {
+        "flow_id": "demo-rejected-001",
+        "destination_port": 70000,
+        "flow_duration": -15,
+        "total_fwd_packets": -4,
+        "total_backward_packets": 10,
+        "packet_length_mean": -25.5,
+        "flow_bytes_s": 1024.0,
+        "flow_packets_s": 12.5,
+        "label": "DDoS",
+        "is_attack": 3,
+    }
+
+    print("==================================================")
+    print("Pydantic Live Rejected-Record Validation Demo")
+    print("==================================================")
+    print(f"Input record: {malformed_record}")
+
+    try:
+        NetworkFlow.model_validate(malformed_record)
+    except ValidationError as exc:
+        errors = []
+        print(f"\n[REJECTED] Caught ValidationError with {exc.error_count()} field error(s):")
+        for err in exc.errors():
+            field_name = ".".join(str(part) for part in err.get("loc", ()))
+            msg = err.get("msg", "")
+            bad_val = err.get("input")
+            print(f"  - {field_name}: {msg} (received: {bad_val!r})")
+            errors.append({
+                "field": field_name,
+                "message": msg,
+                "input": bad_val,
+                "type": err.get("type", ""),
+            })
+        print("==================================================")
+        return {
+            "rejected": True,
+            "input_record": malformed_record,
+            "error_count": len(errors),
+            "errors": errors,
+        }
+
+    print("[UNEXPECTED] Record passed validation without errors.")
+    print("==================================================")
+    return {
+        "rejected": False,
+        "input_record": malformed_record,
+        "error_count": 0,
+        "errors": [],
+    }
