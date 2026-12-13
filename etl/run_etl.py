@@ -23,8 +23,8 @@ from typing import List, Dict, Any
 import pandas as pd
 
 from etl.cleaner import clean_dataframe
-from etl.schema import validate_records
-from etl.loader import get_db_connection, load_records_idempotently, is_offset_loaded
+from etl.schema import validate_records, demo_rejected_record
+from etl.loader import get_db_connection, load_records_idempotently, is_offset_loaded, export_flows_to_csv
 from etl.export_deploy_db import export_deploy_db
 
 MAX_SAFETY_ROWS = 30000
@@ -244,6 +244,19 @@ def run_etl(
             print(f"[Warning] Failed to export deploy db: {e}")
         sys.stdout.flush()
 
+    csv_rows_exported = 0
+    if total_inserted > 0:
+        csv_path = base_dir / "data" / "nids_flows.csv"
+        try:
+            csv_rows_exported = export_flows_to_csv(
+                db_path=str(full_db_path),
+                csv_path=str(csv_path),
+            )
+            print(f"CSV export successful: {csv_rows_exported:,} rows written to {csv_path}")
+        except Exception as e:
+            print(f"[Warning] Failed to export flows CSV: {e}")
+        sys.stdout.flush()
+
     return {
         "json_files_found": len(json_files),
         "files_processed": total_files_processed,
@@ -256,6 +269,7 @@ def run_etl(
         "avg_batch_time": overall_avg,
         "elapsed_seconds": elapsed,
         "export_summary": export_summary,
+        "csv_rows_exported": csv_rows_exported,
     }
 
 
@@ -283,8 +297,16 @@ def main():
         "--no-export", action="store_true",
         help="Skip exporting nids_deploy.db after ingestion"
     )
+    parser.add_argument(
+        "--demo-reject", action="store_true",
+        help="Run live Pydantic rejected-record validation demo and exit"
+    )
 
     args = parser.parse_args()
+
+    if args.demo_reject:
+        demo_rejected_record()
+        return
 
     json_dir = Path(args.json_dir) if args.json_dir else None
     full_db = Path(args.full_db) if args.full_db else None
