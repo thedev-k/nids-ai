@@ -14,13 +14,16 @@ from typing import List, Dict, Any, Optional
 
 import threading
 
-DATASET_REPO = "c01dsnap/CIC-IDS2017"
+from etl.config import settings
+
+DATASET_REPO = settings.dataset_name
 CONFIG_NAME = "default"
 SPLIT_NAME = "train"
-HF_ROWS_URL = "https://datasets-server.huggingface.co/rows"
-HF_SIZE_URL = "https://datasets-server.huggingface.co/size"
-HF_VALID_URL = "https://datasets-server.huggingface.co/is-valid"
-HF_SPLITS_URL = "https://datasets-server.huggingface.co/splits"
+HF_ROWS_URL = settings.api_base_url
+_HF_SERVER_BASE = settings.api_base_url.rsplit("/rows", 1)[0].rstrip("/")
+HF_SIZE_URL = f"{_HF_SERVER_BASE}/size"
+HF_VALID_URL = f"{_HF_SERVER_BASE}/is-valid"
+HF_SPLITS_URL = f"{_HF_SERVER_BASE}/splits"
 
 MAX_ROWS_PER_REQUEST = 100
 DEFAULT_PAUSE_SECONDS = 1.0
@@ -63,11 +66,24 @@ def trigger_rate_limit_cooldown(seconds: float):
         _rate_limit_cooldown_until = max(_rate_limit_cooldown_until, time.time() + seconds)
 
 
+def get_request_headers() -> Optional[Dict[str, str]]:
+    """Returns Bearer auth headers only when settings.hf_token is configured."""
+    if settings.hf_token:
+        return {"Authorization": f"Bearer {settings.hf_token}"}
+    return None
+
+
 def verify_dataset_accessibility() -> Dict[str, Any]:
     """
     Verifies that the dataset is valid and the /rows endpoint returns 200.
     """
-    r_valid = requests.get(HF_VALID_URL, params={"dataset": DATASET_REPO}, timeout=20)
+    headers = get_request_headers()
+    r_valid = requests.get(
+        HF_VALID_URL,
+        params={"dataset": DATASET_REPO},
+        headers=headers,
+        timeout=20,
+    )
     r_valid.raise_for_status()
     valid_data = r_valid.json()
 
@@ -80,6 +96,7 @@ def verify_dataset_accessibility() -> Dict[str, Any]:
             "offset": 0,
             "length": 5,
         },
+        headers=headers,
         timeout=20,
     )
     r_test.raise_for_status()
@@ -100,7 +117,12 @@ def get_dataset_total_rows() -> int:
     Queries the /size endpoint to obtain the total row count for the dataset split.
     """
     try:
-        r = requests.get(HF_SIZE_URL, params={"dataset": DATASET_REPO}, timeout=20)
+        r = requests.get(
+            HF_SIZE_URL,
+            params={"dataset": DATASET_REPO},
+            headers=get_request_headers(),
+            timeout=20,
+        )
         if r.status_code == 200:
             size_data = r.json()
             splits = size_data.get("size", {}).get("splits", [])
@@ -144,7 +166,12 @@ def fetch_row_batch_with_retry(
         pace_request()
 
         try:
-            resp = requests.get(HF_ROWS_URL, params=params, timeout=timeout)
+            resp = requests.get(
+                HF_ROWS_URL,
+                params=params,
+                headers=get_request_headers(),
+                timeout=timeout,
+            )
             if resp.status_code == 200:
                 payload = resp.json()
                 rows = [item["row"] for item in payload.get("rows", [])]
