@@ -36,6 +36,7 @@ from etl.client import (
     MAX_ROWS_PER_REQUEST,
     DEFAULT_PAUSE_SECONDS,
     get_dataset_total_rows,
+    get_request_headers,
     pace_request,
     check_and_wait_rate_limit_cooldown,
     trigger_rate_limit_cooldown,
@@ -129,7 +130,7 @@ def fetch_and_save_batch(
         pace_request()
 
         try:
-            resp = requests.get(HF_ROWS_URL, params=params, timeout=timeout)
+            resp = requests.get(HF_ROWS_URL, params=params, headers=get_request_headers(), timeout=timeout)
 
             if resp.status_code == 200:
                 payload = resp.json()
